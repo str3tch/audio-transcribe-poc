@@ -1,0 +1,18 @@
+.databricks/
+.bundle/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+.env
+.DS_Store
+
+# Local audio for development, never commit
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.ogg
+!tests/fixtures/SAMPLES.md

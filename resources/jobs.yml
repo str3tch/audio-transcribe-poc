@@ -1,0 +1,152 @@
+resources:
+  jobs:
+    # ---------------------------------------------------------------------------
+    # transcribe_job
+    # The main workload. Triggered by the Databricks App via the Jobs API for each
+    # uploaded file. Runs on a single-node T4 cluster.
+    # ---------------------------------------------------------------------------
+    transcribe_job:
+      name: "[${bundle.target}] Audio Transcribe"
+      max_concurrent_runs: 4
+      timeout_seconds: 7200  # 2 hours; a 60-min file should finish well under this
+
+      parameters:
+        - name: file_path
+          default: ""  # required at runtime; UC Volume path to the audio file
+        - name: language
+          default: "auto"  # "auto", "en", "fr", etc.
+
+      tasks:
+        - task_key: transcribe
+          notebook_task:
+            notebook_path: ../src/notebooks/transcribe.py
+            base_parameters:
+              file_path: "{{job.parameters.file_path}}"
+              language: "{{job.parameters.language}}"
+              catalog: ${var.catalog}
+              schema: ${resources.schemas.transcription_schema.name}
+              volume_outbox: ${var.volume_outbox}
+              volume_models: ${var.volume_models}
+              runs_table: ${var.runs_table}
+          # No `libraries:` block. The audio ML stack is installed at notebook
+          # runtime via `pip install --target` from wheels pre-staged in a UC
+          # Volume — see DEPENDENCY_NOTES.md.
+          new_cluster:
+            spark_version: 15.4.x-gpu-ml-scala2.12
+            node_type_id: ${var.transcribe_node_type}
+            num_workers: 0
+            data_security_mode: SINGLE_USER
+            # Force on-demand. Spot instances can be reclaimed mid-run,
+            # terminating the cluster and failing the job. Transcription runs
+            # are short enough that on-demand is reasonable for reliability.
+            aws_attributes:
+              availability: ON_DEMAND
+            custom_tags:
+              ResourceClass: SingleNode
+              Project: audio-transcribe-poc
+            spark_conf:
+              spark.databricks.cluster.profile: singleNode
+              spark.master: "local[*]"
+            spark_env_vars:
+              # Refuse network for HF clients — models must be on disk.
+              HF_HUB_OFFLINE: "1"
+              TRANSFORMERS_OFFLINE: "1"
+              # Optional: override which pyannote model to use. Defaults to
+              # pyannote-community-1. See lib/diarisation.py for the registry.
+              # DIARISATION_MODEL: "pyannote-community-1"
+
+      # Email notifications disabled by default. Enable per-target by setting
+      # notification_email var and uncommenting:
+      # email_notifications:
+      #   on_failure:
+      #     - ${var.notification_email}
+
+    # ---------------------------------------------------------------------------
+    # setup_schema_job
+    # One-shot: creates the runs Delta table inside the schema declared in
+    # storage.yml. Run once per environment after `databricks bundle deploy`.
+    # ---------------------------------------------------------------------------
+    setup_schema_job:
+      name: "[${bundle.target}] Setup Schema (one-off)"
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: setup
+          notebook_task:
+            notebook_path: ../src/notebooks/setup_schema.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${resources.schemas.transcription_schema.name}
+              runs_table: ${var.runs_table}
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: ${var.cpu_node_type}
+            num_workers: 0
+            data_security_mode: SINGLE_USER
+            custom_tags:
+              ResourceClass: SingleNode
+            spark_conf:
+              spark.databricks.cluster.profile: singleNode
+              spark.master: "local[*]"
+
+    # ---------------------------------------------------------------------------
+    # stage_models_job
+    # One-shot: downloads model weights into the models Volume. Only runs cleanly
+    # in an environment with HuggingFace access. For SSL-restricted environments,
+    # run the equivalent script locally and use `databricks fs cp` to upload to
+    # the Volume instead.
+    # ---------------------------------------------------------------------------
+    stage_models_job:
+      name: "[${bundle.target}] Stage Models (one-off)"
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: stage_models
+          notebook_task:
+            notebook_path: ../src/notebooks/stage_models.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${resources.schemas.transcription_schema.name}
+              volume_models: ${var.volume_models}
+          libraries:
+            - pypi:
+                package: "huggingface_hub"
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: ${var.cpu_node_type}  # CPU is fine for downloading
+            num_workers: 0
+            data_security_mode: SINGLE_USER
+            custom_tags:
+              ResourceClass: SingleNode
+            spark_conf:
+              spark.databricks.cluster.profile: singleNode
+              spark.master: "local[*]"
+            spark_env_vars:
+              HF_TOKEN: "{{secrets/audio_transcribe/hf_token}}"
+
+    # ---------------------------------------------------------------------------
+    # stage_wheels_job
+    # One-shot: downloads pyannote.audio + its matched torch/torchvision/lightning
+    # set into the wheels subdir of the models Volume. transcribe_job then installs
+    # from this offline cache with `pip install --target`, isolating its deps from
+    # the runtime's torch.
+    # ---------------------------------------------------------------------------
+    stage_wheels_job:
+      name: "[${bundle.target}] Stage Wheels (one-off)"
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: stage_wheels
+          notebook_task:
+            notebook_path: ../src/notebooks/stage_wheels.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${resources.schemas.transcription_schema.name}
+              volume_models: ${var.volume_models}
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: ${var.cpu_node_type}
+            num_workers: 0
+            data_security_mode: SINGLE_USER
+            custom_tags:
+              ResourceClass: SingleNode
+            spark_conf:
+              spark.databricks.cluster.profile: singleNode
+              spark.master: "local[*]"

@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/schemas/transcript.schema.json",
+  "title": "Audio Transcription Output",
+  "description": "Output schema for a single transcribed audio file. Designed to support evidentiary use, so provenance fields (model versions, file hashes, run identifiers) are required, not optional.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "job_run_id",
+    "created_at",
+    "source",
+    "language",
+    "provenance",
+    "segments",
+    "speakers",
+    "stats"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "description": "Semver of this schema. Bump when output shape changes in a non-backwards-compatible way.",
+      "const": "1.0.0"
+    },
+    "job_run_id": {
+      "type": "string",
+      "description": "Databricks Jobs run ID that produced this transcript."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 UTC timestamp of when this transcript was written."
+    },
+    "processed_by": {
+      "type": "string",
+      "description": "Workspace identity (service principal or user) that ran the Job."
+    },
+    "source": {
+      "type": "object",
+      "required": ["path", "sha256", "duration_seconds"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path to the source audio file in the inbox Volume."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 hex digest of the source audio file. Establishes chain of custody."
+        },
+        "duration_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Total audio duration."
+        },
+        "format": {
+          "type": "string",
+          "description": "Container/codec, e.g. 'wav', 'mp3', 'm4a'."
+        },
+        "sample_rate_hz": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Sample rate of the source audio."
+        }
+      }
+    },
+    "language": {
+      "type": "object",
+      "required": ["requested", "detected"],
+      "properties": {
+        "requested": {
+          "type": "string",
+          "description": "Language passed in by caller. 'auto' if detection requested.",
+          "examples": ["auto", "en", "fr"]
+        },
+        "detected": {
+          "type": "string",
+          "description": "ISO 639-1 code as detected by Whisper, or echoed from requested if not auto."
+        },
+        "detection_confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Confidence of language detection, when auto was requested."
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "description": "Records which model versions produced this output. Required for evidentiary reproducibility.",
+      "required": ["pipeline_version", "asr", "diarisation"],
+      "properties": {
+        "pipeline_version": {
+          "type": "string",
+          "description": "Version of this transcription pipeline (semver, matches the bundle release tag)."
+        },
+        "asr": {
+          "type": "object",
+          "required": ["model_name", "model_path", "weights_sha256"],
+          "properties": {
+            "model_name": {
+              "type": "string",
+              "examples": ["nvidia/parakeet-tdt-0.6b-v3", "Systran/faster-whisper-large-v3"]
+            },
+            "model_path": {
+              "type": "string",
+              "description": "Path to the model artefacts in the UC Volume."
+            },
+            "weights_sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "description": "Hash of the primary model weights file used during inference."
+            }
+          }
+        },
+        "diarisation": {
+          "type": "object",
+          "required": ["model_name", "model_path", "weights_sha256"],
+          "properties": {
+            "model_name": {
+              "type": "string",
+              "examples": ["pyannote/speaker-diarization-community-1"]
+            },
+            "model_path": {"type": "string"},
+            "weights_sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        }
+      }
+    },
+    "segments": {
+      "type": "array",
+      "description": "Speaker turns in chronological order. Each segment is a contiguous block of speech attributed to one speaker.",
+      "items": {
+        "type": "object",
+        "required": ["start_seconds", "end_seconds", "speaker", "text"],
+        "properties": {
+          "start_seconds": {"type": "number", "minimum": 0},
+          "end_seconds": {"type": "number", "minimum": 0},
+          "speaker": {
+            "type": "string",
+            "description": "Speaker label assigned by diarisation. Stable within one transcript, not across files.",
+            "pattern": "^Speaker_[0-9]+$"
+          },
+          "text": {"type": "string"},
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Mean ASR confidence over the segment, if the model provides it."
+          },
+          "words": {
+            "type": "array",
+            "description": "Optional word-level breakdown. Present when ASR provides word timestamps.",
+            "items": {
+              "type": "object",
+              "required": ["start_seconds", "end_seconds", "text"],
+              "properties": {
+                "start_seconds": {"type": "number", "minimum": 0},
+                "end_seconds": {"type": "number", "minimum": 0},
+                "text": {"type": "string"},
+                "speaker": {"type": "string", "pattern": "^Speaker_[0-9]+$"},
+                "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+              }
+            }
+          }
+        }
+      }
+    },
+    "speakers": {
+      "type": "array",
+      "description": "Summary of speakers detected in the file.",
+      "items": {
+        "type": "object",
+        "required": ["id", "total_speech_seconds", "turn_count"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^Speaker_[0-9]+$"},
+          "total_speech_seconds": {"type": "number", "minimum": 0},
+          "turn_count": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "required": ["processing_seconds"],
+      "properties": {
+        "processing_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Wall-clock time spent inside the Job, excluding cluster startup."
+        },
+        "rtf": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Real-time factor: processing_seconds / source.duration_seconds. Useful for cost projection."
+        },
+        "chunks_processed": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of VAD chunks the file was split into."
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "description": "Non-fatal issues encountered during processing.",
+      "items": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": {"type": "string"},
+          "message": {"type": "string"},
+          "context": {"type": "object"}
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

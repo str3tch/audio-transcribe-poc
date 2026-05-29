@@ -1,0 +1,33 @@
+resources:
+  schemas:
+    transcription_schema:
+      catalog_name: ${var.catalog}
+      name: ${var.schema}
+      comment: "Audio transcription pipeline. Holds the runs Delta table and the inbox/outbox/models volumes."
+
+  volumes:
+    inbox:
+      catalog_name: ${var.catalog}
+      schema_name: ${var.schema}
+      name: ${var.volume_inbox}
+      volume_type: MANAGED
+      comment: "Files uploaded via the Databricks App land here before the Job picks them up."
+
+    outbox:
+      catalog_name: ${var.catalog}
+      schema_name: ${var.schema}
+      name: ${var.volume_outbox}
+      volume_type: MANAGED
+      comment: "Job writes transcript JSON files here. App reads them for display."
+
+    models:
+      catalog_name: ${var.catalog}
+      schema_name: ${var.schema}
+      name: ${var.volume_models}
+      volume_type: MANAGED
+      comment: "Pre-staged model weights (faster-whisper, pyannote community-1) and Python wheels for the isolated env."
+
+# Note on the runs Delta table:
+# DAB does not natively declare Delta tables as resources. The table is created by
+# src/notebooks/setup_schema.py, which is wired in as a one-shot task that runs
+# after the schema/volume resources exist. See jobs.yml for that task.

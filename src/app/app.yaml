@@ -1,0 +1,25 @@
+# Databricks App configuration.
+# Loaded by the App runtime; resources injected by the DAB at deploy time.
+
+command:
+  - "streamlit"
+  - "run"
+  - "app.py"
+  - "--server.port"
+  - "8000"
+  - "--server.address"
+  - "0.0.0.0"
+  - "--server.maxUploadSize"
+  - "500"
+
+env:
+  - name: TRANSCRIBE_JOB_ID
+    valueFrom: transcribe_job
+  - name: INBOX_VOLUME
+    valueFrom: inbox_volume
+  - name: OUTBOX_VOLUME
+    valueFrom: outbox_volume
+  # RUNS_TABLE not bound here because the table is created by setup_schema_job,
+  # not the bundle deploy. The App resolves the table name at runtime from
+  # other env vars (catalog/schema/table) injected by the DAB target.
+  # RUNS_TABLE is read via env var (set in app.yml via custom_env), not bound

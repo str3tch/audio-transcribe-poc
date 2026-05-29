@@ -1,0 +1,77 @@
+bundle:
+  name: audio-transcribe-poc
+
+# Exclude local-only artefacts from workspace upload.
+sync:
+  exclude:
+    - tests/fixtures/local/**
+
+# All resources live under resources/ for clarity. Each file groups related assets:
+# storage.yml = UC schema/volumes/tables, jobs.yml = the transcription Job + cluster spec,
+# app.yml = the Databricks App definition.
+include:
+  - resources/*.yml
+
+# Variables let environments differ on catalog name, cluster SKU, etc.
+# Override per target below.
+variables:
+  catalog:
+    description: Unity Catalog containing the transcription schema, volumes and table.
+    default: audio_transcribe_dev
+
+  schema:
+    description: UC schema name.
+    default: transcription
+
+  volume_inbox:
+    description: Volume name where the App lands uploaded files.
+    default: inbox
+
+  volume_outbox:
+    description: Volume name where the Job writes transcript JSON files.
+    default: outbox
+
+  volume_models:
+    description: Volume name where pre-staged model weights live.
+    default: models
+
+  runs_table:
+    description: Delta table name for run metadata (audit log).
+    default: runs
+
+  transcribe_node_type:
+    description: GPU VM SKU for the transcription Job. Single-node T4 is the recommended baseline.
+    default: Standard_NC4as_T4_v3
+
+  cpu_node_type:
+    description: CPU VM SKU for the one-off setup/staging jobs.
+    default: Standard_D4ds_v5
+
+  service_principal:
+    description: Service principal application ID that runs the Job and owns the App.
+    default: ""
+
+  notification_email:
+    description: Optional email for Job failure alerts. Leave blank to skip.
+    default: ""
+
+targets:
+  dev:
+    mode: development
+    default: true
+    # Use a CLI profile rather than hardcoding the host. Set up with `databricks auth login`.
+    workspace:
+      profile: dev
+    variables:
+      catalog: audio_transcribe_dev
+
+  prod:
+    mode: production
+    workspace:
+      profile: prod
+      root_path: /Shared/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: audio_transcribe
+    # In prod, require an explicit service principal for run-as identity.
+    run_as:
+      service_principal_name: ${var.service_principal}
