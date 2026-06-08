@@ -16,6 +16,7 @@ Resources injected by the DAB at deploy time as env vars (see app.yaml):
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import time
@@ -175,22 +176,33 @@ def _entry_mtime(entry) -> int:
     )
 
 
-def find_latest_transcript(client: WorkspaceClient) -> dict | None:
-    """Find the most recently-modified JSON in the outbox and return its parsed contents.
+def fetch_transcript_for_run(client: WorkspaceClient, run_id: int) -> dict | None:
+    """Fetch the transcript JSON produced by a specific Jobs API run.
+
+    The transcribe Job names its output file `{databricks_run_id}.json` (with
+    any hyphens normalised to underscores). The Databricks run_id and the
+    Jobs API run_id are the same integer, so the App can reconstruct the
+    target filename deterministically. This avoids the "list outbox and pick
+    newest" anti-pattern, which under realistic timing can return another
+    user's transcript when two runs complete close together.
 
     Uses the Files API (no FUSE mount available in the App runtime).
+    A short retry loop accommodates the brief window between "Job marked
+    success" and "file flushed to the Volume".
     """
     outbox_path = _volume_to_path(OUTBOX_VOLUME)
-    entries = list(client.files.list_directory_contents(outbox_path))
-    json_entries = [
-        e for e in entries
-        if (e.name or "").endswith(".json") and (e.name or "") != "_pip_download.log"
-    ]
-    if not json_entries:
-        return None
-    latest = max(json_entries, key=_entry_mtime)
-    resp = client.files.download(latest.path)
-    return json.loads(resp.contents.read())
+    target = f"{outbox_path}/{str(run_id).replace('-', '_')}.json"
+    last_err: Exception | None = None
+    for _ in range(6):
+        try:
+            resp = client.files.download(target)
+            return json.loads(resp.contents.read())
+        except Exception as exc:
+            last_err = exc
+            time.sleep(1)
+    raise FileNotFoundError(
+        f"transcript file for run {run_id} not found in outbox after retries"
+    ) from last_err
 
 
 def _format_timestamp(seconds: float) -> str:
@@ -261,16 +273,20 @@ def render_transcript(transcript: dict, source_audio_path: str | None = None) ->
     st.divider()
     st.subheader("Transcript")
     for seg in transcript["segments"]:
+        # speaker is normalised to Speaker_N upstream and ts is numeric, both
+        # safe. seg['text'] is model output (user-influenced audio in, text out)
+        # so it must be HTML-escaped before inlining into the rendered markup.
         speaker = seg["speaker"]
         colour = _speaker_colour(speaker)
         ts = _format_timestamp(seg["start_seconds"])
+        safe_text = html.escape(seg["text"])
         st.markdown(
             f"<div style='margin-bottom: 14px;'>"
             f"<span style='background-color:{colour}; color:white; padding: 2px 10px; "
             f"border-radius: 12px; font-size: 0.85em; font-weight: 600;'>"
-            f"{speaker}</span> "
+            f"{html.escape(speaker)}</span> "
             f"<span style='color: #666; font-size: 0.85em; margin-left: 6px;'>{ts}</span>"
-            f"<div style='margin-top: 4px; padding-left: 4px;'>{seg['text']}</div>"
+            f"<div style='margin-top: 4px; padding-left: 4px;'>{safe_text}</div>"
             f"</div>",
             unsafe_allow_html=True,
         )
@@ -337,18 +353,21 @@ if submitted:
 
     if result_state == RunResultState.SUCCESS:
         progress.success("✅ Transcription complete")
-        # The transcribe Job names the output file using its job_run_id from
-        # spark.conf, so we can't reliably reconstruct it from the Jobs API
-        # run_id alone. Just find the most-recently-written JSON in the outbox.
-        transcript = find_latest_transcript(client)
+        try:
+            transcript = fetch_transcript_for_run(client, run_id)
+        except Exception:
+            transcript = None
         if transcript:
-            # Source audio playback would require fetching the file back from the
-            # Volume too; skipping for simplicity since the original file is
-            # already known to the user (they uploaded it).
+            # Source audio playback would require fetching the file back from
+            # the Volume too; skipping for simplicity since the original file
+            # is already known to the user (they uploaded it).
             render_transcript(transcript, source_audio_path=None)
         else:
-            st.error("Job succeeded but no transcript file was found in the outbox.")
+            st.error(
+                f"Job {run_id} succeeded but no matching transcript was found in the outbox."
+            )
     else:
-        msg = run.state.state_message if run.state else "(no message)"
-        progress.error(f"❌ Job failed ({result_state.value if result_state else '?'})")
-        st.code(msg)
+        progress.error(
+            f"❌ Job {run_id} failed ({result_state.value if result_state else '?'}). "
+            "Contact your Databricks admin with the run ID for diagnostics."
+        )

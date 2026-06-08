@@ -135,6 +135,7 @@ dbutils.widgets.text("file_path", "")
 dbutils.widgets.text("language", "auto")
 dbutils.widgets.text("catalog", "audio_transcribe_dev")
 dbutils.widgets.text("schema", "transcription")
+dbutils.widgets.text("volume_inbox", "inbox")
 dbutils.widgets.text("volume_outbox", "outbox")
 dbutils.widgets.text("volume_models", "models")
 dbutils.widgets.text("runs_table", "runs")
@@ -143,12 +144,10 @@ file_path = dbutils.widgets.get("file_path")
 language = dbutils.widgets.get("language")
 catalog = dbutils.widgets.get("catalog")
 schema_name = dbutils.widgets.get("schema")
+volume_inbox = dbutils.widgets.get("volume_inbox")
 volume_outbox = dbutils.widgets.get("volume_outbox")
 volume_models = dbutils.widgets.get("volume_models")
 runs_table = dbutils.widgets.get("runs_table")
-
-assert file_path, "file_path parameter is required"
-assert os.path.isfile(file_path), f"audio file not found: {file_path}"
 
 # Resolved paths. Table name is built from internal config (not user input), so
 # f-string substitution is safe; user values (file_path, language, etc) go via
@@ -157,6 +156,23 @@ fq_runs_table = f"{catalog}.{schema_name}.{runs_table}"
 models_root = f"/Volumes/{catalog}/{schema_name}/{volume_models}"
 outbox_root = f"/Volumes/{catalog}/{schema_name}/{volume_outbox}"
 wheels_root = f"/Volumes/{catalog}/{schema_name}/{volume_models}/wheels"
+inbox_prefix = f"/Volumes/{catalog}/{schema_name}/{volume_inbox}/"
+
+# Containment check: file_path must live inside the inbox Volume. Without this,
+# a caller with CAN_MANAGE_RUN on the Job could pass any path the Job's run-as
+# identity can read, turning the Job into a hash-and-transcribe oracle for
+# arbitrary files. normpath collapses ./, ../ etc.
+if not file_path:
+    raise ValueError("file_path parameter is required")
+normalised_path = os.path.normpath(file_path)
+if not normalised_path.startswith(inbox_prefix):
+    raise ValueError(
+        f"file_path must be inside the inbox Volume ({inbox_prefix}); "
+        f"got a path outside that prefix"
+    )
+if not os.path.isfile(normalised_path):
+    raise FileNotFoundError(f"audio file not found in inbox: {os.path.basename(normalised_path)}")
+file_path = normalised_path
 
 # Tell HF clients to refuse network during this run. All models must be on disk.
 os.environ["HF_HUB_OFFLINE"] = "1"

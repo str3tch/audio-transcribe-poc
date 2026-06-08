@@ -25,6 +25,7 @@ resources:
               language: "{{job.parameters.language}}"
               catalog: ${var.catalog}
               schema: ${resources.schemas.transcription_schema.name}
+              volume_inbox: ${var.volume_inbox}
               volume_outbox: ${var.volume_outbox}
               volume_models: ${var.volume_models}
               runs_table: ${var.runs_table}

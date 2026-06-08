@@ -154,7 +154,7 @@ Measured on a 32-minute interview sample (mono 16kHz wav, pyannote.audio 4.0.0 +
 |-----------------------------------------|------------|------|----------------------------------------------------|
 | T4 (g4dn.xlarge / NC4as_T4_v3)          | ~5.7 min   | 0.18 | Recommended baseline                               |
 | A10G (g5.xlarge / NV36ads_A10_v5)       | ~5.1 min   | 0.16 | ~12% faster, ~2x hourly cost; same $/file          |
-| A100 (NC24ads_A100_v4)                  | not measured | – | AWS p4d capacity unavailable during benchmarking   |
+| A100 (NC24ads_A100_v4)                  | not measured | n/a  | AWS p4d capacity unavailable during benchmarking   |
 
 End-to-end latency on a cold-start cluster includes ~8 min cluster startup + ~4 min wheels bootstrap install. Using a Job Compute Pool to keep the cluster warm cuts a 32-min file from ~20 min total down to ~6 min (just the processing).
 
