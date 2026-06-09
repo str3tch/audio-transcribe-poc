@@ -2,6 +2,8 @@
 
 Async transcription and speaker diarisation for interview audio, packaged as a Databricks Asset Bundle. A Databricks App handles file upload; a triggered Job runs the transcription; results land in a UC Volume and a Delta table.
 
+> **Deploying for the first time?** See [`INSTALL.md`](INSTALL.md) for a step-by-step walkthrough with prerequisites and troubleshooting. The deploy section below is a quick reference for people already familiar with Databricks Asset Bundles. Architecture, identity model, security review, and warm-cluster setup are in [`docs/`](docs/).
+
 ## Context
 
 A proof-of-concept for the workflow of transcribing interview-style recordings (30 to 60 minute multi-speaker audio) on Databricks, with proper provenance (source file hashes, model weights hashes, run IDs) so the output can be referenced in downstream review or audit. Users upload one file at a time and wait for the result.
